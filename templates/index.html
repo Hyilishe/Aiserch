@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <title>Видео для iPadOS 12</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            background-color: #141414;
+            color: #f0f0f0;
+            font-family: -apple-system, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 15px;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        h1 {
+            font-size: 20px;
+            margin: 0 0 15px 0;
+            color: #4da3ff;
+        }
+        .input-group {
+            margin-bottom: 12px;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 12px;
+            font-size: 16px;
+            border-radius: 8px;
+            border: 1px solid #333;
+            background-color: #222;
+            color: #fff;
+            -webkit-appearance: none;
+            margin-bottom: 10px;
+        }
+        .controls-row {
+            display: -webkit-flex;
+            display: flex;
+            -webkit-align-items: center;
+            align-items: center;
+            -webkit-justify-content: space-between;
+            justify-content: space-between;
+            margin-bottom: 15px;
+        }
+        .btn {
+            background-color: #2b7de9;
+            color: #ffffff;
+            border: none;
+            border-radius: 8px;
+            padding: 12px 20px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            -webkit-appearance: none;
+        }
+        .btn:disabled {
+            background-color: #555;
+        }
+        .mode-switch {
+            display: -webkit-flex;
+            display: flex;
+            background-color: #222;
+            border-radius: 8px;
+            border: 1px solid #333;
+            overflow: hidden;
+        }
+        .mode-btn {
+            padding: 10px 12px;
+            font-size: 14px;
+            color: #aaa;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            -webkit-appearance: none;
+        }
+        .mode-btn.active {
+            background-color: #3a3a3a;
+            color: #fff;
+            font-weight: bold;
+        }
+        .status {
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #ffcc00;
+            min-height: 20px;
+            word-wrap: break-word;
+        }
+        .video-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            color: #ffffff;
+        }
+        .player-box {
+            width: 100%;
+            background-color: #000;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        video {
+            width: 100%;
+            height: auto;
+            max-height: 72vh;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>VK / Rutube Плеер (iOS 12)</h1>
+
+        <div class="input-group">
+            <input type="text" id="url-input" placeholder="Вставьте ссылку на VK Видео или Rutube..." autocomplete="off">
+        </div>
+
+        <div class="controls-row">
+            <button type="button" class="btn" id="load-btn" onclick="resolveVideo()">Загрузить</button>
+
+            <div class="mode-switch">
+                <button type="button" class="mode-btn active" id="mode-direct" onclick="setMode('direct')">Прямая ссылка</button>
+                <button type="button" class="mode-btn" id="mode-proxy" onclick="setMode('proxy')">Через сервер</button>
+            </div>
+        </div>
+
+        <div class="status" id="status-box"></div>
+        <div class="video-title" id="video-title"></div>
+
+        <div class="player-box">
+            <video id="player" controls playsinline webkit-playsinline preload="metadata"></video>
+        </div>
+    </div>
+
+    <script>
+        var currentMode = 'direct';
+        var currentVideoData = null;
+
+        function setStatus(text, isError) {
+            var box = document.getElementById('status-box');
+            box.style.color = isError ? '#ff5555' : '#ffcc00';
+            box.innerText = text;
+        }
+
+        function setMode(mode) {
+            currentMode = mode;
+            var btnDirect = document.getElementById('mode-direct');
+            var btnProxy = document.getElementById('mode-proxy');
+
+            if (mode === 'direct') {
+                btnDirect.className = 'mode-btn active';
+                btnProxy.className = 'mode-btn';
+            } else {
+                btnDirect.className = 'mode-btn';
+                btnProxy.className = 'mode-btn active';
+            }
+
+            if (currentVideoData) {
+                applyVideoSource();
+            }
+        }
+
+        function applyVideoSource() {
+            if (!currentVideoData) {
+                return;
+            }
+
+            var player = document.getElementById('player');
+            var finalUrl = currentVideoData.url;
+
+            if (currentMode === 'proxy') {
+                finalUrl = '/api/proxy?url=' + encodeURIComponent(currentVideoData.url);
+            }
+
+            player.pause();
+            player.src = finalUrl;
+            player.load();
+            player.play();
+
+            var modeLabel = currentMode === 'direct' ? 'Прямой поток' : 'Прокси-сервер';
+            setStatus('Готово (' + modeLabel + ', ' + currentVideoData.height + 'p)', false);
+        }
+
+        function resolveVideo() {
+            var input = document.getElementById('url-input');
+            var url = input.value.replace(/^\s+|\s+$/g, '');
+
+            if (!url) {
+                setStatus('Пожалуйста, вставьте ссылку на видео.', true);
+                return;
+            }
+
+            var btn = document.getElementById('load-btn');
+            btn.disabled = true;
+            setStatus('Получение ссылки через yt-dlp...', false);
+            document.getElementById('video-title').innerText = '';
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', '/api/resolve?url=' + encodeURIComponent(url), true);
+
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === 4) {
+                    btn.disabled = false;
+                    if (xhr.status === 200) {
+                        try {
+                            var data = JSON.parse(xhr.responseText);
+                            if (data.error) {
+                                setStatus('Ошибка: ' + data.error, true);
+                                return;
+                            }
+                            currentVideoData = data;
+                            document.getElementById('video-title').innerText = data.title;
+                            applyVideoSource();
+                        } catch (e) {
+                            setStatus('Ошибка разбора ответа сервера.', true);
+                        }
+                    } else {
+                        var errText = 'Ошибка сервера (' + xhr.status + ')';
+                        try {
+                            var errObj = JSON.parse(xhr.responseText);
+                            if (errObj.error) {
+                                errText = errObj.error;
+                            }
+                        } catch (e) {}
+                        setStatus(errText, true);
+                    }
+                }
+            };
+
+            xhr.onerror = function() {
+                btn.disabled = false;
+                setStatus('Сетевая ошибка при обращении к серверу.', true);
+            };
+
+            xhr.send();
+        }
+    </script>
+</body>
+</html>

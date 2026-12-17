@@ -10,11 +10,53 @@ USER_AGENT = (
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1"
 )
 
-
 @app.route("/")
 def index():
     return render_template("index.html")
 
+@app.route("/api/search")
+def search():
+    query = request.args.get("q", "").strip()
+    if not query:
+        return jsonify({"results": []})
+
+    try:
+        api_url = "https://rutube.ru"
+        params = {
+            "query": query,
+            "page": 1,
+            "per_page": 15,
+            "client": "wdp",
+        }
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        }
+        resp = requests.get(api_url, params=params, headers=headers, timeout=10)
+        data = resp.json()
+
+        results = []
+        for item in data.get("results", []):
+            video_url = item.get("video_url")
+            if not video_url:
+                continue
+
+            duration_sec = item.get("duration") or 0
+            mins = duration_sec // 60
+            secs = duration_sec % 60
+            dur_str = f"{mins}:{secs:02d}" if duration_sec else ""
+
+            results.append({
+                "title": item.get("title", "Без названия"),
+                "url": video_url,
+                "thumbnail": item.get("thumbnail_url", ""),
+                "duration": dur_str,
+                "author": (item.get("author") or {}).get("name", ""),
+            })
+
+        return jsonify({"results": results})
+    except Exception as e:
+        return jsonify({"error": f"Ошибка поиска: {e}"}), 500
 
 @app.route("/api/resolve")
 def resolve():
@@ -22,7 +64,6 @@ def resolve():
     if not target_url:
         return jsonify({"error": "Не указана ссылка на видео"}), 400
 
-    # Приоритет: готовый mp4 (H.264 + AAC) до 720p, затем m3u8 (HLS) до 720p
     ydl_opts = {
         "format": (
             "best[vcodec^=avc1][acodec^=mp4a][height<=720][ext=mp4]/"
@@ -58,14 +99,12 @@ def resolve():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
-
 @app.route("/api/proxy")
 def proxy():
     target_url = request.args.get("url", "").strip()
     if not target_url:
         return "Missing url parameter", 400
 
-    # Определяем Referer в зависимости от источника, чтобы CDN не отдавал 403
     referer = "https://vk.com"
     if "rutube" in target_url:
         referer = "https://rutube.ru"
@@ -75,7 +114,6 @@ def proxy():
         "Referer": referer,
     }
 
-    # Пробрасываем заголовок Range от iPad для работы перемотки в MP4
     range_header = request.headers.get("Range")
     if range_header:
         req_headers["Range"] = range_header
@@ -87,8 +125,6 @@ def proxy():
 
     content_type = upstream.headers.get("Content-Type", "application/octet-stream")
 
-    # Если это плейлист HLS (.m3u8), переписываем ссылки на сегменты (.ts) и подплейлисты,
-    # чтобы iPad запрашивал их также через наш /api/proxy
     if ".m3u8" in target_url or "mpegurl" in content_type.lower():
         text = upstream.text
         rewritten_lines = []
@@ -98,7 +134,6 @@ def proxy():
                 rewritten_lines.append(line)
                 continue
 
-            # Обработка URI="..." внутри тегов (например #EXT-X-KEY или #EXT-X-MEDIA)
             if stripped.startswith("#"):
                 if 'URI="' in stripped:
                     parts = stripped.split('URI="')
@@ -112,7 +147,6 @@ def proxy():
                 else:
                     rewritten_lines.append(line)
             else:
-                # Обычная строка с URL сегмента или вложенного плейлиста
                 abs_url = urllib.parse.urljoin(target_url, stripped)
                 proxied_url = "/api/proxy?url=" + urllib.parse.quote(abs_url, safe="")
                 rewritten_lines.append(proxied_url)
@@ -124,7 +158,6 @@ def proxy():
             content_type="application/vnd.apple.mpegurl",
         )
 
-    # Потоковая передача MP4 или TS-сегментов с сохранением заголовков перемотки
     resp_headers = {}
     for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
         if h in upstream.headers:
@@ -146,7 +179,6 @@ def proxy():
         status=upstream.status_code,
         headers=resp_headers,
     )
-
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
